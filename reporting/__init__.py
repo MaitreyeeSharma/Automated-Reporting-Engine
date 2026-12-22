@@ -1,1 +1,0 @@
-"""Configurable analytical reporting pipeline."""
