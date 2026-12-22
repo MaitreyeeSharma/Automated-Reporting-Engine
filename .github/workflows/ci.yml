@@ -1,25 +1,160 @@
-name: Reporting engine CI
+name: CI
+
 on:
-  pull_request:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
+
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PYTHONUNBUFFERED: "1"
+
 jobs:
-  test:
+  lint:
+    name: Lint (ruff)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: "3.12"
           cache: pip
-      - run: python -m pip install -r requirements-dashboard.txt
-      - run: python -m unittest discover -s tests -v
-      - run: python cli.py --source sample_data/records.csv --database output/warehouse.db --report output/report.xlsx
-      - run: python -c "import monitor; monitor.dashboard()"
-      - uses: actions/upload-artifact@v4
+          cache-dependency-path: pyproject.toml
+      - name: Install
+        run: python -m pip install -e ".[dev]"
+      - name: Ruff lint
+        run: ruff check --output-format=github .
+      - name: Ruff format
+        run: ruff format --check --diff .
+
+  typecheck:
+    name: Type check (mypy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install
+        run: python -m pip install -e ".[dev]"
+      - name: Mypy
+        run: mypy
+
+  test:
+    name: Test (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install
+        run: python -m pip install -e ".[dev]"
+      - name: Pytest with coverage gate
+        run: >-
+          pytest
+          --cov
+          --cov-report=term-missing
+          --cov-report=xml
+          --cov-fail-under=85
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-${{ matrix.python-version }}
+          path: coverage.xml
+          if-no-files-found: ignore
+
+  end-to-end:
+    name: End-to-end demo run
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install with dashboard extra
+        run: python -m pip install ".[dashboard]"
+      - name: Generate monthly demo batches
+        run: reporting-engine generate-demo --monthly-dir data/incoming
+      - name: First run loads every file
+        run: |
+          mkdir -p output
+          reporting-engine run --source-dir data/incoming \
+            --database output/warehouse.db --report output/report.xlsx \
+            | tee output/first-run.json
+      - name: Second run skips unchanged files
+        run: |
+          reporting-engine run --source-dir data/incoming \
+            --database output/warehouse.db --report output/report.xlsx \
+            | tee output/second-run.json
+      - name: Assert incremental behaviour
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          first = json.loads(Path("output/first-run.json").read_text())
+          second = json.loads(Path("output/second-run.json").read_text())
+          assert first["status"] == "success", first["status"]
+          assert first["files_loaded"] == 24, first["files_loaded"]
+          assert first["rows_inserted"] == 2880, first["rows_inserted"]
+          assert second["status"] == "skipped", second["status"]
+          assert second["files_skipped"] == 24, second["files_skipped"]
+          assert second["rows_loaded"] == 0, second["rows_loaded"]
+          print("incremental skip verified")
+          PY
+      - name: Show audit trail
+        run: reporting-engine audit --database output/warehouse.db --limit 5
+      - name: Dashboard smoke test
+        env:
+          REPORTING_DB: output/warehouse.db
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+
+          from reporting.dashboard import build_app, render
+
+          build_app()
+          render(Path("output/warehouse.db"), 0.3)
+          print("dashboard renders")
+          PY
+      - name: Upload sample report
+        uses: actions/upload-artifact@v4
         with:
           name: sample-management-report
-          path: output/report.xlsx
+          path: |
+            output/report.xlsx
+            output/*.json
+
+  docker:
+    name: Docker build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build --tag automated-reporting-engine:ci .
+      - name: Smoke test CLI in container
+        run: |
+          docker run --rm automated-reporting-engine:ci --version
+          docker run --rm --entrypoint sh automated-reporting-engine:ci -c \
+            "reporting-engine generate-demo --monthly-dir /tmp/in && reporting-engine run --source-dir /tmp/in --database /tmp/w.db --report /tmp/r.xlsx"
