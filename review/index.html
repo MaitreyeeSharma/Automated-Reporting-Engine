@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Batch reconciliation</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f5f7;color:#172942;font:16px/1.5 system-ui}main{max-width:1120px;margin:auto;padding:4vw}
+small{letter-spacing:2px;font-weight:700;color:#12736b}h1{font-size:clamp(30px,4vw,46px);letter-spacing:-1.5px;margin:8px 0}
+p{max-width:830px;margin:0 0 24px;color:#40556a}section,details{overflow:auto;background:white;border:1px solid #dbe3ea;border-radius:14px;margin:18px 0;padding:18px}
+table{width:100%;border-collapse:collapse;text-align:left;font-variant-numeric:tabular-nums}td,th{padding:14px;border-bottom:1px solid #e6ebef}th{background:#173451;color:white;font-size:14px}td:last-child{color:#08655d;font-weight:650}
+button,input,summary{font:inherit;cursor:pointer}button,input{border:1px solid #b3c4cf;border-radius:8px;padding:9px 14px;background:white;color:inherit}button:first-of-type{background:#08655d;color:white}input{width:min(100%,310px);cursor:text}nav{display:flex;flex-wrap:wrap;gap:10px}textarea{width:100%;height:240px;margin:12px 0}output{color:#a33215;display:block}summary{font-weight:600}
+</style>
+<main><small>AUTOMATED-REPORTING-ENGINE &nbsp; / &nbsp; LOCAL ANALYSIS</small>
+<h1>Batch reconciliation</h1><p>Enter one row per batch. Source and warehouse pairs hold row count and total in integer cents. Deltas are warehouse minus source. Matching totals alone cannot prove row equality.</p>
+<nav><input id="filter" type="search" placeholder="Filter results" aria-label="Filter results"><button id="save">Export visible JSON</button><button id="reset">Load example</button></nav>
+<section><output role="alert"></output><table><thead><tr><th>Batch</th><th>Row Δ</th><th>Cents Δ</th><th>Result</th></tr></thead><tbody></tbody></table></section>
+<details><summary>Edit input records · JSON</summary>
+<textarea aria-label="Records" spellcheck="false"></textarea><button id="run">Apply changes</button> <span>Session only · up to 500 records</span></details>
+<small id="status"></small></main>
+<script src="analysis.js"></script>
+<script>
+const sample=[
+  {
+    "batch": "North",
+    "source": [
+      120,
+      512000
+    ],
+    "warehouse": [
+      120,
+      512000
+    ]
+  },
+  {
+    "batch": "South",
+    "source": [
+      89,
+      235000
+    ],
+    "warehouse": [
+      88,
+      230500
+    ]
+  },
+  {
+    "batch": "West",
+    "source": [
+      90,
+      120000
+    ],
+    "warehouse": [
+      90,
+      121000
+    ]
+  }
+]
+const find=s=>document.querySelector(s)
+const editor=find('textarea'), filterBox=find('#filter')
+let results=[],visible=[],source
+function render(){
+ const term=filterBox.value.toLowerCase()
+ visible=results.filter(row=>row.some(value=>String(value).toLowerCase().includes(term)))
+ const body=find('tbody')
+ body.replaceChildren()
+ for(const row of visible){
+  const tr=body.insertRow()
+  for(const value of row)tr.insertCell().textContent=value
+ }
+ find('#save').disabled=!visible.length
+ find('#status').textContent=source+' / '+visible.length+' OF '+results.length+' ROWS'
+}
+function apply(){
+ results=[]
+ filterBox.value=''
+ source='INVALID INPUT'
+ find('output').textContent=''
+ try{
+  const rows=JSON.parse(editor.value)
+  results=analyze(rows)
+  source=JSON.stringify(rows)===JSON.stringify(sample)?'SAMPLE DATA':'CUSTOM DATA'
+ }catch(error){find('output').textContent=error.message}
+ render()
+}
+function resetExample(){editor.value=JSON.stringify(sample,null,2);apply()}
+find('#reset').onclick=resetExample
+find('#run').onclick=apply
+filterBox.oninput=render
+find('#save').onclick=()=>{
+ const report={columns:["Batch","Row Δ","Cents Δ","Result"],rows:visible}
+ const link=document.createElement('a')
+ link.href=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}))
+ link.download='review.json'
+ link.click()
+ setTimeout(()=>URL.revokeObjectURL(link.href),1000)
+}
+resetExample()
+</script></html>

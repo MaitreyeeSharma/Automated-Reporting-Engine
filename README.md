@@ -1,5 +1,23 @@
 # Automated Reporting Engine
 
+## Problem
+
+A successful report export can still hide missing rows or changed totals. Analysts need a reproducible way to reconcile each batch against its source.
+
+See the [system architecture](#architecture) for the main pipeline.
+
+## Batch reconciliation
+
+Enter one row per batch. Source and warehouse pairs hold row count and total in integer cents. Deltas are warehouse minus source. Matching totals alone cannot prove row equality.
+
+![Batch reconciliation running locally with fictional input](review/preview.png)
+
+Download the repository and open [review/index.html](review/index.html) locally. Expand **Edit input records**, change the example JSON and select **Apply changes**. Filter the table to export just the visible rows. This standalone tool processes up to 500 records in memory and has no live connection to the main application.
+
+Run `node review/analysis.test.cjs` from the repository root to check the calculations and input validation with Node.js 22.
+
+## Project overview
+
 **Turn recurring CSV, Excel or SQLite extracts into a validated SQLite warehouse, an Excel management report and a monitoring dashboard.**
 
 [![CI](https://github.com/MaitreyeeSharma/automated-reporting-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/MaitreyeeSharma/automated-reporting-engine/actions/workflows/ci.yml)
