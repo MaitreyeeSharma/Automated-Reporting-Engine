@@ -1,59 +1,78 @@
 # Automated Reporting Engine
 
+**Turn recurring CSV, Excel or SQLite extracts into a validated SQLite warehouse, an Excel management report and a monitoring dashboard.**
+
 [![CI](https://github.com/MaitreyeeSharma/automated-reporting-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/MaitreyeeSharma/automated-reporting-engine/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)
 ![Ruff](https://img.shields.io/badge/lint-ruff-orange)
 ![mypy](https://img.shields.io/badge/types-mypy-informational)
 ![Docker](https://img.shields.io/badge/container-docker-2496ED)
 
-A batch ETL and reporting tool that turns recurring CSV, Excel or SQLite extracts into a
-validated SQLite warehouse, an Excel management report and a read-only operations
-dashboard. Every batch is validated in full before anything is written, loaded
-idempotently, fingerprinted so unchanged files are skipped on the next run, and recorded
-in an audit trail.
-
 ![Dashboard running on fictional demo data](docs/dashboard.png)
 
-## Features
+## Overview
 
-- **Ingestion**: CSV, XLS/XLSX and a read-only SQLite `source_records` table, one file at a
-  time (`--source`) or every new file in a directory (`--source-dir`).
-- **Validation**: required columns, non-blank text, parseable dates, finite amounts and
-  unique `record_id`s. One bad row rejects the whole batch; the rejection report names
-  the column, the rule and up to N example row numbers, never the values.
-- **Incremental loading**: SHA-256 fingerprints in a `source_files` table. A file whose
-  content matches the last successful load of the same name is skipped unless `--force`.
-- **Idempotent upserts**: keyed on `record_id` through a staging table, with inserted,
-  updated and unchanged counts per batch.
-- **Versioned schema**: `PRAGMA user_version` migrations run in a transaction on start-up;
-  databases created by earlier versions upgrade in place.
-- **Audit trail**: one row per batch with `run_id`, status, SHA-256, rows read, inserted
-  and updated, duration and a value-free error message.
-- **Excel report**: monthly detail, monthly totals and adjacent-month exceptions with
-  styled, frozen, filterable headers, written to a temp file and atomically swapped in.
-- **Dashboard**: Panel + Plotly view of KPIs, trends, exceptions, audit history and
-  loaded files, opened read-only against the warehouse.
-- **Operations**: env-driven settings, text or JSON logs (run id, counts, durations),
-  documented exit codes, Docker image and Compose stack.
+Many teams build their monthly reports by hand from data extracts: copy files around, paste into a spreadsheet, and hope nothing was loaded twice or loaded half-broken. This project automates that job as a batch ETL pipeline. It checks every incoming file against a data contract, loads only files that are new or changed, keeps a full audit trail, and produces a formatted Excel report plus a read-only dashboard. It is meant for analysts and data engineers who need a repeatable, traceable reporting run without operating a database server.
+
+**Highlights**
+
+- **Whole-batch validation**: one bad row rejects the batch, so the warehouse never holds a partial load. Error reports name the column, rule and row numbers, never the values.
+- **Incremental loading**: SHA-256 fingerprints let reruns skip unchanged files; `--force` reloads them.
+- **Idempotent upserts**: keyed on `record_id`, so replaying a batch never duplicates rows.
+- **Audit trail**: one row per batch with run id, status, fingerprint, row counts and duration.
+- **Excel report and dashboard**: a styled three-sheet workbook, replaced atomically, and a Panel + Plotly monitor.
+- **Production basics**: versioned schema migrations, env-driven settings, JSON logs, documented exit codes, Docker image and CI.
+
+## Table of contents
+
+- [Tech stack](#tech-stack)
+- [Architecture](#architecture)
+- [Getting started](#getting-started)
+- [Usage](#usage)
+- [Configuration](#configuration)
+- [Project structure](#project-structure)
+- [Testing and quality](#testing-and-quality)
+- [Design decisions](#design-decisions)
+- [Limitations](#limitations)
+- [Changelog](#changelog)
+
+## Tech stack
+
+| Layer | Technology |
+|---|---|
+| Language | Python 3.11, 3.12 |
+| Data processing | Pandas |
+| Storage | SQLite (`PRAGMA user_version` migrations) |
+| Excel I/O | OpenPyXL, xlrd |
+| Dashboard | Panel, Plotly |
+| Quality | pytest, pytest-cov, Ruff, mypy, pre-commit |
+| Delivery | Docker (multi-stage, non-root), Docker Compose, GitHub Actions |
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    S[Source file or directory] --> F[Fingerprint<br/>SHA-256]
-    F -->|unchanged| K[Skip and audit]
-    F -->|new or changed| I[Ingest<br/>CSV / Excel / SQLite]
-    I --> V[Validate whole batch]
-    V -->|rejected| A[(pipeline_audit)]
-    V -->|accepted| T[Upsert + record fingerprint<br/>single transaction]
-    T --> W[(SQLite warehouse<br/>fact_records, source_files)]
-    W --> R[Excel report<br/>atomic replace]
-    W --> D[Panel dashboard<br/>read-only]
-    T --> A
+    S[Source file<br/>or directory] --> F{SHA-256<br/>changed?}
+    F -->|no| K[Skip]
+    F -->|yes| I[Ingest<br/>CSV / Excel / SQLite]
+    I --> V{Validate<br/>whole batch}
+    V -->|rejected| A[(Audit trail)]
+    V -->|accepted| W[(SQLite warehouse)]
+    W --> R[Excel report]
+    W --> D[Panel dashboard]
     K --> A
-    R -->|on failure| A
+    W --> A
     A --> D
 ```
+
+**How it works**
+
+1. The engine reads a single file (`--source`) or every CSV/Excel file in a directory (`--source-dir`).
+2. Each file's SHA-256 is compared with its last successful load. Unchanged files are skipped and audited as `skipped`.
+3. New or changed files are validated in full. Any rule failure rejects that batch and leaves the warehouse untouched.
+4. Accepted rows are upserted on `record_id` through a staging table; the fingerprint is recorded in the same transaction.
+5. The Excel report is rebuilt in a temp file and swapped in atomically. Every outcome lands in `pipeline_audit`.
+6. The dashboard reads the warehouse and audit tables in read-only mode.
 
 | Module | Responsibility |
 |---|---|
@@ -68,27 +87,104 @@ flowchart LR
 | `src/reporting/config.py` | Settings and defaults, `REPORTING_*` overrides |
 | `src/reporting/demo.py` | Deterministic fictional demo data |
 
-## Quick start
+## Getting started
 
-Requires Python 3.11 or newer.
+### Prerequisites
+
+- Python 3.11 or newer
+- Docker with Compose (optional, for the container workflow)
+- `make` (optional; every target has a plain command equivalent)
+
+### Installation
 
 ```bash
-python -m venv .venv && source .venv/bin/activate
-pip install -e ".[dashboard]"
+git clone https://github.com/MaitreyeeSharma/automated-reporting-engine.git
+cd automated-reporting-engine
+python -m venv .venv
+source .venv/bin/activate        # macOS / Linux
+# .venv\Scripts\Activate.ps1     # Windows PowerShell
+# .venv\Scripts\activate.bat     # Windows cmd
+pip install -e ".[dashboard]"    # add ,dev for tests and linters: ".[dev,dashboard]"
+```
 
+### Run locally
+
+```bash
+make demo        # generate demo data, load it twice, print the audit trail
+make dashboard   # serve the dashboard on http://localhost:5006
+```
+
+Without `make`, use the commands in [Usage](#usage).
+
+### Run with Docker
+
+```bash
+mkdir -p data/incoming && cp sample_data/records.csv data/incoming/
+docker compose up --build
+```
+
+The `pipeline` service loads `./data/incoming` (mounted read-only) into the named `warehouse` volume and exits. The `monitor` service then serves the dashboard at http://localhost:5006 from the same volume. Copy the report out with:
+
+```bash
+docker compose cp pipeline:/data/warehouse/report.xlsx ./report.xlsx
+```
+
+The image runs as a non-root user with `reporting-engine` as its entrypoint, so `docker run --rm automated-reporting-engine:local --help` works directly.
+
+## Usage
+
+**1. Generate demo data.** The demo is fictional: 2,880 records over 24 months (2024-01 to 2025-12), four departments and three regions, with a deliberate Technology spike in 2025-08 for the exception screen to find.
+
+```bash
 reporting-engine generate-demo --monthly-dir output/incoming
-reporting-engine run --source-dir output/incoming     # loads 24 monthly files
-reporting-engine run --source-dir output/incoming     # every file reported as "skipped"
-reporting-engine audit --limit 5
+# Wrote 24 monthly files to output/incoming
+```
 
+**2. First run loads every file.** `run` prints a JSON summary to stdout; logs go to stderr.
+
+```bash
+reporting-engine run --source-dir output/incoming
+```
+
+```json
+{
+  "run_id": "...",
+  "status": "success",
+  "rows_inserted": 2880,
+  "files_loaded": 24,
+  "files_skipped": 0,
+  "files_failed": 0,
+  "report": "output/report.xlsx",
+  "files": [ ... ]
+}
+```
+
+**3. Rerun skips unchanged files.** Each file is hashed, no rows are loaded and the existing report is left in place. The run status is `skipped` with `files_skipped: 24` and `rows_loaded: 0`. Add `--force` to reload anyway.
+
+```bash
+reporting-engine run --source-dir output/incoming
+```
+
+**4. Inspect the audit trail.** Columns: `started_at`, `run_id`, `status`, `source_name`, `rows_read`, `rows_inserted`, `rows_updated`, `duration_ms`, `message`. Use `--json` for machine-readable output.
+
+```bash
+reporting-engine audit --limit 5
+```
+
+**5. Open the dashboard.**
+
+```bash
 panel serve monitor.py --show
 ```
 
-The demo data is fictional: 2,880 records over 24 months, four departments and three
-regions, with a deliberate spike in Technology for 2025-08 so the exception screen has
-something to find. `sample_data/records.csv` is a five-row fixture for quick checks.
+| Tab | Contents |
+|---|---|
+| Executive report | KPI cards (runs, success rate, warehouse records, exceptions), monthly trend, amount by department, exception table |
+| Operations | Run audit trail, loaded source files, full segment detail |
 
-## Data contract
+The sidebar has an exception-threshold slider and a refresh button. The Excel report (`output/report.xlsx`) has three sheets: **Monthly Detail**, **Monthly Totals** and **Exceptions**, each with frozen, filterable headers.
+
+### Data contract
 
 | Column | Rule |
 |---|---|
@@ -98,15 +194,13 @@ something to find. `sample_data/records.csv` is a five-row fixture for quick che
 | `region` | Required, non-blank, whitespace trimmed |
 | `amount` | Required, numeric and finite; source units |
 
-Extra columns are ignored. Replaying a batch never duplicates rows. Exceptions compare a
-month only with the immediately preceding calendar month of the same department/region,
-and only when that baseline is at least 1.0 in absolute value; they are screening flags,
-not statistical anomalies.
+Extra columns are ignored. Exceptions compare a month with the preceding calendar month for the same department and region, only when that baseline is at least 1.0 in absolute value. They are screening flags, not statistical anomalies. `sample_data/records.csv` is a five-row fixture for quick checks.
 
-## CLI
+<details>
+<summary><strong>CLI reference and exit codes</strong></summary>
 
 ```text
-reporting-engine [--log-level LEVEL] [--log-format text|json] COMMAND
+reporting-engine [--version] [--log-level LEVEL] [--log-format text|json] COMMAND
 
   run            --source FILE | --source-dir DIR  [--database PATH] [--report PATH]
                  [--sql-table source_records] [--force] [--exception-threshold 0.30]
@@ -114,8 +208,8 @@ reporting-engine [--log-level LEVEL] [--log-format text|json] COMMAND
   audit          [--database PATH] [--limit 20] [--json]
 ```
 
-`run` prints a JSON summary (run id, status, rows read/inserted/updated, per-file results)
-to stdout; logs go to stderr.
+- `--source` accepts `.csv`, `.xls`, `.xlsx`, `.sqlite` or `.db`. SQLite sources need `--sql-table source_records`.
+- In `--source-dir` mode each file is an independent batch: a rejected file is audited while the rest still load, and the run exits with code 3.
 
 | Exit code | Meaning |
 |---|---|
@@ -124,12 +218,42 @@ to stdout; logs go to stderr.
 | 2 | Usage or configuration error |
 | 3 | At least one batch rejected by validation |
 
-In `--source-dir` mode each file is an independent batch: a rejected file is audited and
-reported while the remaining files still load, and the run exits with code 3.
+</details>
+
+<details>
+<summary><strong>Scheduling examples</strong></summary>
+
+The engine is a batch job; schedule it with whatever runs jobs in your environment. Because unchanged files are skipped, running it more often than data arrives is cheap.
+
+Cron, every weekday at 06:30:
+
+```cron
+30 6 * * 1-5  cd /srv/reporting && .venv/bin/reporting-engine --log-format json run --source-dir /srv/reporting/incoming >> /var/log/reporting-engine.log 2>&1
+```
+
+GitHub Actions (example only; not configured in this repository):
+
+```yaml
+on:
+  schedule:
+    - cron: "30 6 * * 1-5"
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install .
+      - run: reporting-engine run --source-dir data/incoming
+```
+
+</details>
 
 ## Configuration
 
-CLI flags take precedence over environment variables.
+Settings come from environment variables. CLI flags take precedence.
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -140,102 +264,72 @@ CLI flags take precedence over environment variables.
 | `REPORTING_EXCEPTION_THRESHOLD` | `0.30` | Month-over-month change flagged as an exception |
 | `REPORTING_MAX_ERROR_EXAMPLES` | `5` | Example row numbers listed per failed rule |
 
-## Scheduling
+## Project structure
 
-The engine is a batch job; schedule it with whatever runs jobs in your environment.
-Because unchanged files are skipped, running it more often than data arrives is cheap.
-
-Cron, every weekday at 06:30:
-
-```cron
-30 6 * * 1-5  cd /srv/reporting && .venv/bin/reporting-engine --log-format json run --source-dir /srv/reporting/incoming >> /var/log/reporting-engine.log 2>&1
+```text
+automated-reporting-engine/
+├── src/reporting/          # package: CLI, pipeline, ingestion, validation, store, reports, dashboard
+├── tests/                  # pytest suite
+├── sample_data/records.csv # five-row fixture
+├── scripts/                # dashboard screenshot helper (Playwright, optional)
+├── docs/dashboard.png      # README screenshot
+├── monitor.py              # `panel serve` entry point
+├── Dockerfile              # multi-stage, non-root image
+├── docker-compose.yml      # pipeline + monitor services
+├── Makefile                # install, lint, typecheck, test, check, demo, dashboard
+├── .github/workflows/ci.yml
+├── pyproject.toml
+└── CHANGELOG.md
 ```
-
-A GitHub Actions schedule, shown as an example only (it is not configured in this
-repository):
-
-```yaml
-on:
-  schedule:
-    - cron: "30 6 * * 1-5"
-jobs:
-  report:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - run: pip install .
-      - run: reporting-engine run --source-dir data/incoming
-```
-
-## Docker
-
-```bash
-mkdir -p data/incoming && cp sample_data/records.csv data/incoming/
-docker compose up --build
-```
-
-`pipeline` loads `./data/incoming` (mounted read-only) into the named `warehouse` volume
-and exits; `monitor` then serves the dashboard at http://localhost:5006 from the same
-volume. Copy the report out with
-`docker compose cp pipeline:/data/warehouse/report.xlsx ./report.xlsx`. The image runs as
-a non-root user and its entrypoint is `reporting-engine`, so
-`docker run --rm automated-reporting-engine:local --help` works as expected.
 
 ## Testing and quality
 
 ```bash
 pip install -e ".[dev,dashboard]"
-make check          # ruff lint + format check, mypy, pytest with coverage
+make check        # runs all three below
+make lint         # ruff check . && ruff format --check .
+make typecheck    # mypy
+make test         # pytest --cov --cov-report=term-missing
 ```
 
-The pytest suite covers validation rules, idempotent upserts, fingerprint skip, force and
-revert, directory mode, schema migrations (including legacy upgrade and rollback), CLI
-exit codes, report sheets and formatting, atomic report replacement, and that row values
-never reach logs, exception messages or the audit table. CI runs lint, type checks, tests
-on Python 3.11 and 3.12 with an 85% coverage gate (dashboard excluded), an end-to-end
-demo run that asserts the second run skips every file, and a Docker build.
-Pre-commit hooks are provided in `.pre-commit-config.yaml`.
+128 tests, about 99.8% coverage (the dashboard module is excluded from coverage; the gate is 85%).
+
+**What is covered**
+
+- Validation rules and value-free error reports
+- Idempotent upserts, fingerprint skip, `--force` and file reverts
+- Directory mode, including mixed accepted and rejected batches
+- Schema migrations, including legacy upgrade and rollback
+- CLI exit codes, report sheets and formatting, atomic report replacement
+- Row values never reaching logs, exception messages or the audit table
+
+**What CI runs** (on every push to `main` and every pull request)
+
+- Lint (Ruff) and type check (mypy)
+- Tests on Python 3.11 and 3.12 with the coverage gate
+- End-to-end demo run asserting the first run loads 24 files / 2,880 rows and the second skips all 24, plus a dashboard render smoke test
+- Docker build and a CLI smoke test inside the container
+
+Pre-commit hooks (Ruff, mypy, basic file checks) are in `.pre-commit-config.yaml`.
 
 ## Design decisions
 
-- **Reject whole batches.** Partial loads make totals silently wrong; a rejected batch
-  leaves the warehouse and the last good report untouched and is easy to resubmit.
-- **Fingerprint by content, compare with the latest load of that name.** Reverting a file
-  to earlier content is treated as a change and reloaded, rather than being skipped
-  because that content was seen once before.
-- **Fingerprint and data commit together.** The upsert and the `source_files` row share a
-  transaction, so a crash cannot mark a file loaded without its data.
-- **Value-free errors.** Validation reports and audit messages carry columns, rules, row
-  numbers and counts only; third-party error messages are reduced to their type name.
-- **SQLite and `user_version` migrations.** No server to run for a single-writer batch
-  job; the schema can still evolve safely.
-- **Atomic report replacement.** Readers of the workbook see either the previous complete
-  file or the new one.
+- **Reject whole batches.** Partial loads make totals silently wrong. A rejected batch leaves the warehouse and the last good report untouched and is easy to resubmit.
+- **Fingerprint by content, compare with the latest load of that name.** Reverting a file to earlier content counts as a change and is reloaded, not skipped.
+- **Fingerprint and data commit together.** The upsert and the `source_files` row share a transaction, so a crash cannot mark a file loaded without its data.
+- **Value-free errors.** Reports and audit messages carry columns, rules, row numbers and counts only; third-party error messages are reduced to their type name.
+- **SQLite with `user_version` migrations.** No server to run for a single-writer batch job, and the schema can still evolve; older databases upgrade in place.
+- **Atomic report replacement.** Readers see either the previous complete workbook or the new one.
 
 ## Limitations
 
-- Single writer. SQLite and the migration runner assume one pipeline process at a time.
-- Source identity is the file name. Two different directories that both contain
-  `batch.csv` share one fingerprint history.
-- The database commit and the report replacement are not one distributed transaction; a
-  report failure after a successful load is audited as `report_failed`, the previous
-  workbook stays in place, and rerunning with `--force` regenerates it.
+- Single writer: one pipeline process at a time.
+- Source identity is the file name; two directories with the same `batch.csv` share one fingerprint history.
+- Database commit and report write are not one transaction; a report failure is audited as `report_failed` and `--force` regenerates it.
 - Directory mode is non-recursive and loads CSV/Excel only; SQLite sources use `--source`.
-- Validation is schema-level. There are no referential checks against master data.
-- Amounts are reported in source units with no currency conversion.
+- Validation is schema-level; no referential checks against master data.
+- Amounts stay in source units; no currency conversion.
 
-## Project layout
-
-```text
-src/reporting/    package (CLI, pipeline, storage, reports, dashboard)
-tests/            pytest suite
-monitor.py        `panel serve` entry point
-sample_data/      five-row fixture
-scripts/          dashboard screenshot helper (Playwright, optional)
-docs/             README assets
-```
+## Changelog
 
 See [CHANGELOG.md](CHANGELOG.md) for release notes.
