@@ -100,7 +100,7 @@ def _normalise(frame: pd.DataFrame) -> pd.DataFrame:
     for column in TEXT_COLUMNS:
         stripped = result[column].astype("string").str.strip()
         result[column] = stripped.mask(stripped.fillna("").eq(""))
-    dates = pd.to_datetime(result["date"], errors="coerce")
+    dates = pd.to_datetime(result["date"], errors="coerce", format="mixed")
     result["date"] = dates.dt.strftime(DATE_FORMAT)
     result["amount"] = pd.to_numeric(result["amount"], errors="coerce").astype("float64")
     return result

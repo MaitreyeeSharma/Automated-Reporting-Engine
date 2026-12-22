@@ -154,7 +154,10 @@ def build_app(database: Path | None = None) -> Any:
 
     @pn.depends(refresh.param.clicks, threshold.param.value)
     def view(*_: object) -> Any:
-        return render(warehouse, threshold.value / 100)
+        threshold_pct = (
+            threshold.value if threshold.value is not None else DEFAULT_EXCEPTION_THRESHOLD * 100
+        )
+        return render(warehouse, threshold_pct / 100)
 
     return pn.template.FastListTemplate(
         title=TITLE,
