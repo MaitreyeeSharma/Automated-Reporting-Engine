@@ -1,46 +1,63 @@
 # Automated Analytics & Reporting Engine
+![CI](https://github.com/MaitreyeeSharma/automated-reporting-engine/actions/workflows/ci.yml/badge.svg)
 
-A small, reusable Python ETL framework that validates source batches, loads a SQL reporting warehouse and generates management reports. The included dataset is fictional.
+A modular Python ETL and reporting application. It turns incoming CSV, Excel or SQLite batches into a validated reporting warehouse, executive workbook and operational dashboard.
 
-## Run
+## Business problem
+Recurring management reports require consistent validation, repeatable ingestion, traceable errors and exceptions. The pipeline minimizes manual spreadsheet consolidation while retaining an auditable SQL data layer.
 
-```bash
-python -m venv .venv
-# Activate the environment.
-python -m pip install -r requirements.txt
-python cli.py --source sample_data/records.csv --database output/warehouse.db --report output/report.xlsx
-```
-
-The CLI accepts CSV, Excel and SQLite (`--sql-table source_records`). Required fields: `record_id`, `date`, `department`, `region`, `amount`.
+## Capabilities
+| Layer | Implementation |
+|---|---|
+| Ingestion | CSV, XLS/XLSX, read-only SQLite source_records |
+| Data quality | Required fields, finite numeric values, valid dates, unique record IDs; reject invalid batches before loading |
+| Storage | Transactional idempotent upsert, stable keys, indexed reporting facts |
+| Reporting | Monthly detail, totals, adjacent-period exception analysis; atomic Excel replacement, formatted headers, filters and freeze panes |
+| Operations | Run audit, success rate, rows loaded, report failures, segment exception drilldown |
+| Analytics | Configurable percentage-change threshold, zero-baseline and missing-period guards |
 
 ## Architecture
-
-```text
-CSV / Excel / SQLite -> schema validation -> transactional upsert
-                     -> monthly SQL aggregation -> atomic Excel export
-                     -> audit status, record counts and run identifiers
+```mermaid
+flowchart LR
+ A[Source batch] --> B[Ingest] --> C[Validate]
+ C --> D[(SQL warehouse)]
+ D --> E[Monthly aggregates]
+ E --> F[Excel export]
+ E --> G[Panel monitor]
+ C --> H[(Run audit)]
+ F --> H
+ H --> G
 ```
 
-- Validates required fields, dates, finite amounts, and duplicate record IDs.
-- Rejects invalid batches before loading or replacing the previous report.
-- Incremental batches upsert by stable record ID: rerunning an identical file does not duplicate rows.
-- Stores pipeline audit records with success, failure or report-failed status.
-- Reports aggregate the entire current warehouse by month, department and region.
-- Generates Excel with monthly detail and reconciled totals.
-- Separates ingestion, validation, storage, reporting and orchestration.
+## Reproduce
+Python 3.11+. From repository root:
+```bash
+pip install -r requirements-dashboard.txt
+python generate_demo.py
+python cli.py --source output/demo.csv --database output/warehouse.db --report output/report.xlsx
+panel serve monitor.py --show
+```
+The generated dataset contains 2,880 fictional records spanning 24 months, four departments and three regions, with an intentional synthetic spike. It is not real business data. A tiny CSV fixture is also included.
 
-A report failure after the database commit is explicitly logged as report-failed; database writes remain committed and the run can be retried idempotently. The report replacement is atomic, but it is not a distributed transaction with the database.
+## Project structure
+| Path | Purpose |
+|---|---|
+| cli.py | Command-line entry point |
+| reporting/ingestion.py | Source adapters |
+| reporting/validation.py | Schema and batch validation |
+| reporting/store.py | SQL storage and audit |
+| reporting/pipeline.py | Transaction orchestration |
+| reporting/reports.py | Workbook export |
+| reporting/monitoring.py | Exception and audit analytics |
+| monitor.py | Read-only dashboard |
+| generate_demo.py | Repeatable demo batch |
+| tests/ | Validation, reconciliation and reliability tests |
 
-## Automation
+## Data contract
+`record_id` (stable identifier), `date`, `department`, `region`, `amount` (finite source-unit amount). An identical batch can be replayed safely without duplicate fact rows. Adjacent-month comparisons require an observed non-zero baseline; changes are screening exceptions, not statistical anomalies.
 
-Run the CLI from a scheduler such as cron, Windows Task Scheduler, or an orchestration framework. The command returns a non-zero exit status on failure. No production schedule or real notification service is configured. Inputs and outputs should live in access-controlled paths. CI runs the demo pipeline and publishes the fictional Excel report as an artifact.
-
-## Tests
-
+## Testing and automation
 ```bash
 python -m unittest discover -s tests -v
 ```
-
-Includes CSV, Excel and SQLite ingestion, duplicate/schema validation, idempotency, failed-batch protection, audit entries and Excel reconciliation.
-
-This version uses SQLite for a portable demonstration. Production migration to SQL Server, PDF generation, external scheduling and notifications would be separate enhancements, not implemented features.
+CI exercises ingestion, data rejection, idempotency, auditing, workbook reconciliation and exception rules. Schedule the CLI through an external job runner; a production schedule is not configured. A report failure after database commit is logged and can be retried; report replacement and database updates are not a distributed transaction.
