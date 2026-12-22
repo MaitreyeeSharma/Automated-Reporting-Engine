@@ -55,13 +55,14 @@ def write_excel(
     Readers see either the previous complete workbook or the new one, never a partial
     file. The temporary file is removed if anything fails.
     """
+    frames = build_report_frames(summary, threshold)
     destination.parent.mkdir(parents=True, exist_ok=True)
     handle, temp_name = tempfile.mkstemp(suffix=".xlsx", dir=destination.parent)
     os.close(handle)
     temp_path = Path(temp_name)
     try:
         with pd.ExcelWriter(temp_path, engine="openpyxl") as writer:
-            for sheet_name, frame in build_report_frames(summary, threshold).items():
+            for sheet_name, frame in frames.items():
                 frame.to_excel(writer, sheet_name=sheet_name, index=False)
             for worksheet in writer.sheets.values():
                 _format_worksheet(worksheet)
