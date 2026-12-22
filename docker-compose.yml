@@ -1,0 +1,41 @@
+# Local orchestration: `pipeline` loads every new file in ./data/incoming into a named
+# volume; `monitor` serves the read-only dashboard from the same volume on port 5006.
+services:
+  pipeline:
+    build: .
+    image: automated-reporting-engine:local
+    command: ["run", "--source-dir", "/data/incoming"]
+    environment:
+      REPORTING_DB: /data/warehouse/warehouse.db
+      REPORTING_REPORT: /data/warehouse/report.xlsx
+      REPORTING_LOG_FORMAT: json
+    volumes:
+      - ./data/incoming:/data/incoming:ro
+      - warehouse:/data/warehouse
+
+  monitor:
+    image: automated-reporting-engine:local
+    depends_on:
+      pipeline:
+        condition: service_completed_successfully
+    entrypoint:
+      - panel
+      - serve
+      - monitor.py
+      - --address
+      - 0.0.0.0
+      - --port
+      - "5006"
+      - --allow-websocket-origin
+      - localhost:5006
+      - --allow-websocket-origin
+      - 127.0.0.1:5006
+    environment:
+      REPORTING_DB: /data/warehouse/warehouse.db
+    ports:
+      - "5006:5006"
+    volumes:
+      - warehouse:/data/warehouse:ro
+
+volumes:
+  warehouse:
