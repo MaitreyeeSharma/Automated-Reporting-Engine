@@ -1,0 +1,6 @@
+record_id,date,department,region,amount
+R001,2025-01-04,Technology,India,900
+R002,2025-01-21,Operations,Europe,420
+R003,2025-02-07,Technology,India,800
+R004,2025-02-14,Research,North America,1500
+R005,2025-03-02,Operations,India,500
