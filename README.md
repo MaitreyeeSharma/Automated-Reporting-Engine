@@ -6,6 +6,10 @@ A modular Python ETL and reporting application. It turns incoming CSV, Excel or 
 ## Business problem
 Recurring management reports require consistent validation, repeatable ingestion, traceable errors and exceptions. The pipeline minimizes manual spreadsheet consolidation while retaining an auditable SQL data layer.
 
+## Application preview
+
+![Running application preview on fictional demonstration data](docs/dashboard.png)
+
 ## Capabilities
 | Layer | Implementation |
 |---|---|
