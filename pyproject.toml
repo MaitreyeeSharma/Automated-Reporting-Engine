@@ -85,7 +85,7 @@ pythonpath = ["src"]
 addopts = ["-ra", "--strict-markers", "--strict-config"]
 
 [tool.coverage.run]
-source = ["reporting"]
+source = ["src/reporting"]
 branch = true
 omit = ["*/reporting/dashboard.py", "*/reporting/__main__.py"]
 
